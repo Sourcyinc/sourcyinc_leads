@@ -1,0 +1,446 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["app", "auth", "leadgen", "sunbiz"]
+}
+
+// app — global key-value config (e.g. price_per_minute_cents, bundle_minutes)
+model settings {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("settings")
+  @@schema("app")
+}
+
+// app — minute balance ledger (purchases / usage / grants) per tenant
+model minute_ledger {
+  id              BigInt   @id @default(autoincrement())
+  tenantId        BigInt   @map("tenant_id")
+  deltaSeconds    BigInt   @map("delta_seconds")
+  reason          String
+  callResultId    BigInt?  @map("call_result_id")
+  stripeSessionId String?  @map("stripe_session_id")
+  amountCents     Int?     @map("amount_cents")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId], map: "idx_minute_ledger_tenant")
+  @@index([stripeSessionId], map: "idx_minute_ledger_stripe_session")
+  @@map("minute_ledger")
+  @@schema("app")
+}
+
+// app — SaaS application data (segments/audiences, future: exports, jobs)
+model saved_segments {
+  id          BigInt   @id @default(autoincrement())
+  tenantId    BigInt   @map("tenant_id")
+  name        String
+  source      String   @default("all")
+  filters     Json
+  createdById BigInt?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([createdById], map: "idx_saved_segments_created_by")
+  @@index([tenantId], map: "idx_saved_segments_tenant")
+  @@map("saved_segments")
+  @@schema("app")
+}
+
+// app — Call Agent (RetellAI) module
+model call_agents {
+  id                    BigInt       @id @default(autoincrement())
+  tenantId              BigInt       @map("tenant_id")
+  name                  String
+  businessName          String?      @map("business_name")
+  businessInfo          String?      @map("business_info")
+  qualificationCriteria String?      @map("qualification_criteria")
+  questions             Json         @default("[]")
+  knowledgeBase         String?      @map("knowledge_base")
+  prompt                String?
+  industry              String?
+  customFields          Json         @default("[]") @map("custom_fields")
+  voiceId               String       @default("11labs-Adrian") @map("voice_id")
+  language              String       @default("en-US")
+  retellLlmId           String?      @map("retell_llm_id")
+  retellAgentId         String?      @map("retell_agent_id")
+  retellKbId            String?      @map("retell_kb_id")
+  createdById           BigInt?      @map("created_by_id")
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  runs                  call_runs[]
+
+  @@index([createdById], map: "idx_call_agents_created_by")
+  @@index([tenantId], map: "idx_call_agents_tenant")
+  @@map("call_agents")
+  @@schema("app")
+}
+
+model call_runs {
+  id          BigInt         @id @default(autoincrement())
+  tenantId    BigInt         @map("tenant_id")
+  agentId     BigInt         @map("agent_id")
+  segmentId   BigInt?        @map("segment_id")
+  source      String         @default("all")
+  filters     Json           @default("{}")
+  leadLimit   Int            @default(10) @map("lead_limit")
+  testMode    Boolean        @default(true) @map("test_mode")
+  testPhone   String?        @map("test_phone")
+  status      String         @default("pending")
+  totalLeads  Int            @default(0) @map("total_leads")
+  createdById BigInt?        @map("created_by_id")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  agent       call_agents    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  results     call_results[]
+
+  @@index([agentId], map: "idx_call_runs_agent")
+  @@index([tenantId], map: "idx_call_runs_tenant")
+  @@map("call_runs")
+  @@schema("app")
+}
+
+model call_results {
+  id                 BigInt    @id @default(autoincrement())
+  tenantId           BigInt    @map("tenant_id")
+  runId              BigInt    @map("run_id")
+  leadUid            String?   @map("lead_uid")
+  leadName           String?   @map("lead_name")
+  leadPhone          String?   @map("lead_phone")
+  toNumber           String?   @map("to_number")
+  retellCallId       String?   @map("retell_call_id")
+  callStatus         String    @default("pending") @map("call_status")
+  durationMs         Int?      @map("duration_ms")
+  costCents          Int?      @map("cost_cents")
+  qualificationScore Int?      @map("qualification_score")
+  interestLevel      String?   @map("interest_level")
+  qualified          Boolean?
+  summary            String?
+  transcript         String?
+  recordingUrl       String?   @map("recording_url")
+  customData         Json?     @map("custom_data")
+  billedSeconds      Int?      @map("billed_seconds")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  run                call_runs @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId], map: "idx_call_results_run")
+  @@index([retellCallId], map: "idx_call_results_retell_call")
+  @@index([tenantId], map: "idx_call_results_tenant")
+  @@map("call_results")
+  @@schema("app")
+}
+
+model LicenseCategory {
+  id             BigInt         @id @default(autoincrement())
+  name           String
+  normalizedName String         @unique @map("normalized_name")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  importBatches  ImportBatch[]
+  licenseeLeads  LicenseeLead[]
+
+  @@map("license_categories")
+  @@schema("leadgen")
+}
+
+model ImportBatch {
+  id                  BigInt           @id @default(autoincrement())
+  sourceFilename      String           @map("source_filename")
+  sourceChecksum      String?          @map("source_checksum")
+  selectedCategoryRaw String?          @map("selected_category_raw")
+  categoryId          BigInt?          @map("category_id")
+  filterIssueDateFrom DateTime?        @map("filter_issue_date_from") @db.Date
+  filterIssueDateTo   DateTime?        @map("filter_issue_date_to") @db.Date
+  importedAt          DateTime         @default(now()) @map("imported_at") @db.Timestamptz(6)
+  totalRowsRead       Int              @default(0) @map("total_rows_read")
+  rowsInserted        Int              @default(0) @map("rows_inserted")
+  rowsUpdated         Int              @default(0) @map("rows_updated")
+  rowsSkipped         Int              @default(0) @map("rows_skipped")
+  status              String           @default("running")
+  errorMessage        String?          @map("error_message")
+  category            LicenseCategory? @relation(fields: [categoryId], references: [id])
+  latestLeads         LicenseeLead[]   @relation("LatestBatch")
+  sourceLeads         LicenseeLead[]   @relation("SourceBatch")
+
+  @@index([categoryId], map: "idx_import_batches_category_id")
+  @@index([importedAt(sort: Desc)], map: "idx_import_batches_imported_at")
+  @@map("import_batches")
+  @@schema("leadgen")
+}
+
+model LicenseeLead {
+  id              BigInt          @id @default(autoincrement())
+  categoryId      BigInt          @map("category_id")
+  latestBatchId   BigInt?         @map("latest_batch_id")
+  sourceBatchId   BigInt          @map("source_batch_id")
+  licenseName     String          @map("license_name")
+  licenseNumber   String          @map("license_number")
+  businessAddress String?         @map("business_address")
+  businessCity    String?         @map("business_city")
+  stateCode       String?         @map("state_code")
+  zipCode         String?         @map("zip_code")
+  businessCounty  String?         @map("business_county")
+  email           String?
+  businessPhone   String?         @map("business_phone")
+  npnNumber       String?         @map("npn_number")
+  firstSeenAt     DateTime        @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt      DateTime        @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  category        LicenseCategory @relation(fields: [categoryId], references: [id])
+  latestBatch     ImportBatch?    @relation("LatestBatch", fields: [latestBatchId], references: [id])
+  sourceBatch     ImportBatch     @relation("SourceBatch", fields: [sourceBatchId], references: [id])
+
+  @@unique([licenseNumber, categoryId], map: "uq_licensee_leads_license_category")
+  @@index([categoryId], map: "idx_licensee_leads_category_id")
+  @@index([latestBatchId], map: "idx_licensee_leads_latest_batch_id")
+  @@index([sourceBatchId], map: "idx_licensee_leads_source_batch_id")
+  @@index([lastSeenAt(sort: Desc)], map: "idx_licensee_leads_last_seen_at")
+  @@map("licensee_leads")
+  @@schema("leadgen")
+}
+
+// ── FLDBPR (Florida Dept. of Business and Professional Regulation) ──
+// Categories/divisions like "Hotels & Restaurants" (H&R). Each category may
+// have a parser_id pointing to a hand-written parser in lib/fldbpr/parsers.
+
+model fldbpr_categories {
+  id             BigInt              @id @default(autoincrement())
+  name           String
+  normalizedName String              @unique @map("normalized_name")
+  parserId       String?             @map("parser_id")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  imports        fldbpr_imports[]
+  licensees      fldbpr_licensees[]
+
+  @@map("fldbpr_categories")
+  @@schema("leadgen")
+}
+
+model fldbpr_imports {
+  id               BigInt             @id @default(autoincrement())
+  sourceFilename   String             @map("source_filename")
+  sourceChecksum   String?            @map("source_checksum")
+  categoryId       BigInt             @map("category_id")
+  parserId         String?            @map("parser_id")
+  status           String             @default("running")
+  totalRowsRead    Int                @default(0) @map("total_rows_read")
+  rowsInserted     Int                @default(0) @map("rows_inserted")
+  rowsUpdated      Int                @default(0) @map("rows_updated")
+  rowsSkipped      Int                @default(0) @map("rows_skipped")
+  errorMessage     String?            @map("error_message")
+  importedAt       DateTime           @default(now()) @map("imported_at") @db.Timestamptz(6)
+  importedByUserId BigInt?            @map("imported_by_user_id")
+  category         fldbpr_categories  @relation(fields: [categoryId], references: [id])
+  sourceLicensees  fldbpr_licensees[] @relation("FldbprSourceBatch")
+  latestLicensees  fldbpr_licensees[] @relation("FldbprLatestBatch")
+
+  @@index([categoryId], map: "idx_fldbpr_imports_category")
+  @@index([importedAt(sort: Desc)], map: "idx_fldbpr_imports_imported_at")
+  @@map("fldbpr_imports")
+  @@schema("leadgen")
+}
+
+model fldbpr_licensees {
+  id                   BigInt            @id @default(autoincrement())
+  categoryId           BigInt            @map("category_id")
+  sourceBatchId        BigInt            @map("source_batch_id")
+  latestBatchId        BigInt?           @map("latest_batch_id")
+  licenseNumber        String            @map("license_number")
+  licCode              String?           @map("lic_code")
+  description          String?
+  units                Int?
+  licStatus            String?           @map("lic_status")
+  secStatus            String?           @map("sec_status")
+  licExpiry            DateTime?         @map("lic_expiry") @db.Date
+  ownerName            String?           @map("owner_name")
+  dbaName              String?           @map("dba_name")
+  locationAddress      String?           @map("location_address")
+  locationAddressLine3 String?           @map("location_address_line3")
+  locationCity         String?           @map("location_city")
+  locationState        String?           @map("location_state")
+  locationZip          String?           @map("location_zip")
+  locationCounty       String?           @map("location_county")
+  locationPhone        String?           @map("location_phone")
+  locationEmail        String?           @map("location_email")
+  mainRouting          String?           @map("main_routing")
+  mainAddress          String?           @map("main_address")
+  mainCity             String?           @map("main_city")
+  mainState            String?           @map("main_state")
+  mainZip              String?           @map("main_zip")
+  mainPhone            String?           @map("main_phone")
+  mainEmail            String?           @map("main_email")
+  mailRouting          String?           @map("mail_routing")
+  mailAddress          String?           @map("mail_address")
+  mailCity             String?           @map("mail_city")
+  mailState            String?           @map("mail_state")
+  mailZip              String?           @map("mail_zip")
+  mailPhone            String?           @map("mail_phone")
+  mailingEmail         String?           @map("mailing_email")
+  firstSeenAt          DateTime          @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt           DateTime          @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  category             fldbpr_categories @relation(fields: [categoryId], references: [id])
+  sourceBatch          fldbpr_imports    @relation("FldbprSourceBatch", fields: [sourceBatchId], references: [id])
+  latestBatch          fldbpr_imports?   @relation("FldbprLatestBatch", fields: [latestBatchId], references: [id])
+
+  @@unique([licenseNumber, categoryId], map: "uq_fldbpr_licensees_license_category")
+  @@index([categoryId], map: "idx_fldbpr_licensees_category")
+  @@index([sourceBatchId], map: "idx_fldbpr_licensees_source_batch")
+  @@index([lastSeenAt(sort: Desc)], map: "idx_fldbpr_licensees_last_seen")
+  @@index([locationCounty], map: "idx_fldbpr_licensees_county")
+  @@index([licStatus], map: "idx_fldbpr_licensees_lic_status")
+  @@map("fldbpr_licensees")
+  @@schema("leadgen")
+}
+
+model tenants {
+  id              BigInt   @id @default(autoincrement())
+  name            String
+  slug            String   @unique
+  status          String   @default("active")
+  is_internal     Boolean  @default(false)
+  balance_seconds BigInt   @default(0)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@schema("auth")
+}
+
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model users {
+  id            BigInt    @id @default(autoincrement())
+  tenant_id     BigInt
+  email         String    @unique @db.VarChar(255)
+  password_hash String    @db.VarChar(255)
+  name          String?   @db.VarChar(120)
+  role          String    @default("admin") @db.VarChar(20)
+  is_active     Boolean   @default(true)
+  last_login_at DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([tenant_id], map: "idx_users_tenant")
+  @@schema("auth")
+}
+
+model companies {
+  document_number      String     @id @db.VarChar(20)
+  entity_type          String?    @db.VarChar(40)
+  company_name         String
+  status               String?    @db.VarChar(8)
+  filing_type          String?    @db.VarChar(8)
+  filing_flags         String?    @db.VarChar(20)
+  mailing_address      String?
+  mailing_city         String?    @db.VarChar(60)
+  mailing_state        String?    @db.VarChar(4)
+  mailing_zip          String?    @db.VarChar(20)
+  mailing_country      String?    @db.VarChar(4)
+  principal_address    String?
+  principal_city       String?    @db.VarChar(60)
+  principal_state      String?    @db.VarChar(4)
+  principal_zip        String?    @db.VarChar(20)
+  principal_country    String?    @db.VarChar(4)
+  filing_date          DateTime?  @db.Date
+  phone                String?    @db.VarChar(40)
+  email                String?    @db.VarChar(120)
+  website              String?    @db.VarChar(255)
+  industry             String?    @db.VarChar(120)
+  naics_code           String?    @db.VarChar(10)
+  enriched             Boolean    @default(false)
+  source_file          String     @db.VarChar(40)
+  source_year          Int?       @db.SmallInt
+  source_file_path     String?
+  source_file_modified DateTime?  @db.Timestamptz(6)
+  raw_line             String?
+  extracted_at         DateTime   @default(now()) @db.Timestamptz(6)
+  created_at           DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime   @default(now()) @db.Timestamptz(6)
+  officers             officers[]
+
+  @@index([company_name], map: "idx_companies_company_name")
+  @@index([enriched], map: "idx_companies_enriched")
+  @@index([entity_type], map: "idx_companies_entity_type")
+  @@index([filing_date], map: "idx_companies_filing_date")
+  @@index([industry], map: "idx_companies_industry")
+  @@index([principal_city], map: "idx_companies_principal_city")
+  @@index([principal_zip], map: "idx_companies_principal_zip")
+  @@index([source_year], map: "idx_companies_source_year")
+  @@index([status], map: "idx_companies_status")
+  @@schema("sunbiz")
+}
+
+model email_files_processed {
+  filename          String    @id @db.VarChar(60)
+  source_path       String
+  source_year       Int?      @db.SmallInt
+  source_quarter    Int?      @db.SmallInt
+  file_modified     DateTime? @db.Timestamptz(6)
+  record_count      Int       @default(0)
+  processing_status String    @default("success") @db.VarChar(20)
+  error_message     String?
+  processed_at      DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([source_year], map: "idx_email_files_source_year")
+  @@index([processing_status], map: "idx_email_files_status")
+  @@schema("sunbiz")
+}
+
+model emails {
+  id              BigInt   @id @default(autoincrement())
+  document_number String   @db.VarChar(20)
+  email           String   @db.VarChar(255)
+  email_lower     String?  @default(dbgenerated("lower((email)::text)")) @db.VarChar(255)
+  source_file     String   @db.VarChar(60)
+  source_year     Int?     @db.SmallInt
+  source_quarter  Int?     @db.SmallInt
+  extracted_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([document_number, email_lower])
+  @@index([document_number], map: "idx_emails_document_number")
+  @@index([email_lower], map: "idx_emails_email_lower")
+  @@index([source_year], map: "idx_emails_source_year")
+  @@schema("sunbiz")
+}
+
+model files_processed {
+  filename          String    @id @db.VarChar(40)
+  source_path       String
+  source_year       Int?      @db.SmallInt
+  file_modified     DateTime? @db.Timestamptz(6)
+  record_count      Int       @default(0)
+  processing_status String    @default("success") @db.VarChar(20)
+  error_message     String?
+  processed_at      DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([processed_at], map: "idx_files_processed_at")
+  @@index([source_year], map: "idx_files_source_year")
+  @@schema("sunbiz")
+}
+
+model officers {
+  id                 BigInt    @id @default(autoincrement())
+  document_number    String    @db.VarChar(20)
+  position_in_record Int       @db.SmallInt
+  title              String?   @db.VarChar(20)
+  role_code          String?   @db.VarChar(10)
+  name_last          String?   @db.VarChar(80)
+  name_first         String?   @db.VarChar(80)
+  name_middle        String?   @db.VarChar(40)
+  address            String?
+  city               String?   @db.VarChar(60)
+  state              String?   @db.VarChar(4)
+  zip                String?   @db.VarChar(20)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  companies          companies @relation(fields: [document_number], references: [document_number], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([document_number, position_in_record])
+  @@index([document_number], map: "idx_officers_document_number")
+  @@index([name_last, name_first], map: "idx_officers_name_last_first")
+  @@index([role_code], map: "idx_officers_role_code")
+  @@schema("sunbiz")
+}

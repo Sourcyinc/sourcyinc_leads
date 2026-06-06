@@ -1,0 +1,42 @@
+# Node
+node_modules/
+
+# Next.js
+.next/
+out/
+build/
+dist/
+next-env.d.ts
+
+# Env files (NEVER commit these — only .env.example with placeholders)
+.env
+.env.local
+.env.production
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Prisma local backups (created by the safe-additive migration workflow)
+*.tmp.prisma
+prisma/schema.prisma.bak
+_migrations_backup/
+
+# Smoke / one-off scripts (anything in scripts/ starting with `_` is throwaway)
+scripts/_*.js
+scripts/_*.ts
+
+# Local data samples (don't ship raw third-party files)
+*.xlsx
+*.xls
+*.csv
+!docs/samples/*.csv
